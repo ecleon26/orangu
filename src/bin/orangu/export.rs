@@ -149,6 +149,7 @@ const IMAGE_DPI: f32 = 300.0;
 enum Verdict {
     Approved,
     Rejected,
+    Incomplete,
 }
 
 /// One run of text with a single style. A style differs by weight and slant,
@@ -1975,6 +1976,8 @@ fn overall_verdict(markdown: &str) -> Verdict {
         Verdict::Rejected
     } else if lower.contains("approves this patch") || lower.contains("patch approved") {
         Verdict::Approved
+    } else if lower.contains("could not review all of this patch") {
+        Verdict::Incomplete
     } else if lower.contains("reject") {
         Verdict::Rejected
     } else {
@@ -3481,6 +3484,7 @@ impl Pdf {
         let (label, color) = match verdict {
             Verdict::Approved => ("Approved", STATUS_GREEN),
             Verdict::Rejected => ("Rejected", STATUS_RED),
+            Verdict::Incomplete => ("Incomplete", STATUS_AMBER),
         };
         let height = 16.0;
         let top = self.cursor_y - 4.0;
@@ -5562,6 +5566,10 @@ mod tests {
         assert_eq!(
             overall_verdict("## Conclusion\n\n**orangu rejects this patch**"),
             Verdict::Rejected
+        );
+        assert_eq!(
+            overall_verdict("## Conclusion\n\n**orangu could not review all of this patch**"),
+            Verdict::Incomplete
         );
         assert_eq!(overall_verdict("**Patch approved**"), Verdict::Approved);
         assert_eq!(overall_verdict("**Patch rejected**"), Verdict::Rejected);
