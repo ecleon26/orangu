@@ -1023,10 +1023,17 @@ pub(crate) fn append_empty_think_block(
 ) {
     if tokenizer.message_framing().is_none()
         && tokenizer.content_kinds().is_none()
-        && let Some((open, _)) = tokenizer.think_framing()
+        && let Some((open, close)) = tokenizer.think_framing()
+        && !ends_closed(prompt, tokenizer.token_text(close))
     {
         prompt.push_str(empty_think_block(tokenizer.token_text(open)));
     }
+}
+
+/// Whether the template already closed the reasoning itself, as Qwen3's does
+/// for `enable_thinking: false`.
+fn ends_closed(prompt: &str, close: Option<&str>) -> bool {
+    close.is_some_and(|close| prompt.trim_end().ends_with(close))
 }
 
 /// Reject an `id_slot` this server has no slot for, rather than silently
@@ -2781,6 +2788,22 @@ mod tests {
         assert_eq!(empty_think_block(Some("[THINK]")), "[THINK][/THINK]");
         assert_eq!(empty_think_block(Some("<mm:think>")), "</mm:think>");
         assert_eq!(empty_think_block(Some("<think>")), EMPTY_THINK_BLOCK);
+    }
+
+    #[test]
+    fn a_template_that_closed_the_reasoning_is_recognized() {
+        let turn = "<|im_start|>assistant\n";
+        let closed = |tail: &str, close| ends_closed(&format!("{turn}{tail}"), Some(close));
+        assert!(closed(EMPTY_THINK_BLOCK, "</think>"));
+        assert!(closed("<think></think>", "</think>"));
+        assert!(closed(MINIMAX_EMPTY_THINK_BLOCK, "</mm:think>"));
+        assert!(closed(MISTRAL_EMPTY_THINK_BLOCK, "[/THINK]"));
+        assert!(!closed("", "</think>"));
+        assert!(!closed("<think>\n", "</think>"));
+        assert!(!ends_closed(
+            &format!("<think>\n\n</think>\n\nHi<|im_end|>\n{turn}"),
+            Some("</think>")
+        ));
     }
 
     /// A raw completion's text holds the reasoning, so its `logprobs` do too;
