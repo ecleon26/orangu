@@ -2,7 +2,7 @@
   "use strict";
 
   // Every request passes through here: one refused for want of a session —
-  // it ran out, or the password was changed — reloads the page, which the
+  // it ran out, or the password or Keycloak settings changed — reloads the page, which the
   // server answers with the sign-in page.
   const plainFetch = window.fetch.bind(window);
   async function fetch(...args) {
@@ -12,8 +12,10 @@
   }
 
   document.getElementById("sign-out-btn").addEventListener("click", async () => {
-    await fetch("/api/sign-out", { method: "POST" });
-    location.reload();
+    const res = await fetch("/api/sign-out", { method: "POST" });
+    // Keycloak has a session of its own to end.
+    if (res.status === 200) location.href = (await res.json()).url;
+    else location.reload();
   });
 
   const transcript = document.getElementById("transcript");
@@ -4489,6 +4491,7 @@
       }
     }
     if (!settingsPanes[pane]) pane = "models";
+    if (document.body.hasAttribute("data-limited") && pane !== "audio") pane = "chat";
     showSettingsPane(pane);
     // The Image tab is greyed on a language model; that is learnt from
     // `/api/props`, asked once the dialog is open so the other panes never
