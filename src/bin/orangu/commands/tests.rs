@@ -2905,4 +2905,17 @@ fn auto_review_reports_bad_options() {
         let error = options.error.unwrap_or_default();
         assert!(error.contains(expected), "{input}: {error}");
     }
+
+    let Some(LocalCommand::AutoReview(AutoReviewTarget::Branch, false, false, options)) =
+        parse_local_command("/auto_review --base --json r.json")
+    else {
+        panic!("expected missing --base value to preserve --json r.json");
+    };
+    assert_eq!(options.json, Some("r.json"));
+    assert!(
+        options
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("--base needs a value"))
+    );
 }

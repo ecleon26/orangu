@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -103,10 +103,12 @@ pub(crate) fn publish_review(
     head: &str,
     report: &ReviewReport,
 ) -> Result<()> {
-    let posted: HashSet<String> = own_nodes(gh, number, THREADS_FIELD, "reviewThreads")?
-        .into_iter()
-        .filter_map(|(_, body)| Some(body.lines().last()?.to_string()))
-        .collect();
+    let mut posted: HashMap<String, Vec<String>> = HashMap::new();
+    for (_, body) in own_nodes(gh, number, THREADS_FIELD, "reviewThreads")? {
+        if let Some(marker) = body.lines().last() {
+            posted.entry(marker.to_string()).or_default().push(body);
+        }
+    }
 
     let mut listed = HashSet::new();
     let mut inline = 0;
@@ -117,10 +119,22 @@ pub(crate) fn publish_review(
             listed.insert(index);
             continue;
         };
-        inline += 1;
-        if !posted.contains(&marker) {
-            new_indices.push(index);
-            comments.push(comment);
+        match posted.get(&marker) {
+            None => {
+                inline += 1;
+                new_indices.push(index);
+                comments.push(comment);
+            }
+            Some(existing)
+                if comment["body"].as_str().is_some_and(|body| {
+                    existing.iter().any(|prior| prior.trim() == body.trim())
+                }) =>
+            {
+                inline += 1;
+            }
+            Some(_) => {
+                listed.insert(index);
+            }
         }
     }
     if !comments.is_empty() {
@@ -418,5 +432,53 @@ mod tests {
         assert!(check().unwrap_err().to_string().contains("local changes"));
         git_run(repo.path(), &["add", "."]);
         assert!(check().is_err());
+    }
+
+    #[test]
+    fn skipped_finding_with_different_text_goes_into_summary() {
+        let mut launch = state(&[("src/a.rs", ReviewStatus::Rejected)]);
+        launch.files[0].patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,4 @@\n fn f() {\n+    return NULL;\n+    int x = 0;\n+    return NULL;\n".to_string();
+        launch.apply_category_result(0, 1, vec!["2: (high) first finding".to_string()]);
+        let first_report = ReviewReport::new(&launch, None, Some("abc".to_string()));
+
+        let mut first = FakeGh::default();
+        publish_review(&mut first, 7, "abc", &first_report).expect("first publish");
+        let threads = first.sent[0].2["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|comment| {
+                json!({"comments": {"nodes": [{"body": comment["body"], "viewerDidAuthor": true}]}})
+            })
+            .collect();
+        let own = json!({
+            "databaseId": 2, "body": first.sent[1].2["body"], "viewerDidAuthor": true
+        });
+
+        let mut launch2 = state(&[("src/a.rs", ReviewStatus::Rejected)]);
+        launch2.files[0].patch = launch.files[0].patch.clone();
+        launch2.apply_category_result(
+            0,
+            1,
+            vec![
+                "2: (high) first finding".to_string(),
+                "4: (critical) second finding on matching line".to_string(),
+            ],
+        );
+        let second_report = ReviewReport::new(&launch2, None, Some("abc".to_string()));
+        let mut second = FakeGh {
+            threads,
+            comments: vec![own],
+            ..FakeGh::default()
+        };
+        publish_review(&mut second, 7, "abc", &second_report).expect("second publish");
+
+        assert_eq!(second.sent.len(), 1);
+        let body = second.sent[0].2["body"].as_str().unwrap();
+        assert!(body.contains("1 finding is on the changed lines"), "{body}");
+        assert!(
+            body.contains("second finding on matching line"),
+            "different finding on duplicate line was dropped: {body}"
+        );
     }
 }

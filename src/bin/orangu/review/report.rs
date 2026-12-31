@@ -246,10 +246,30 @@ impl ReviewFinding {
 /// Model text as it goes into a public comment: it must not ping anyone, hide
 /// text or forge a marker, or load an image.
 pub(crate) fn comment_text(text: &str) -> String {
-    text.replace('@', "@\u{200b}")
+    let escaped = text
+        .replace('@', "@\u{200b}")
         .replace("<!--", "&lt;!--")
-        .replace("![", "!\\[")
-        .replace("<img", "&lt;img")
+        .replace("![", "!\\[");
+    escape_img_tags(&escaped)
+}
+
+fn escape_img_tags(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut i = 0;
+    while i + 4 <= bytes.len() {
+        if bytes[i] == b'<' && bytes[i + 1..i + 4].eq_ignore_ascii_case(b"img") {
+            out.push_str(&text[last..i]);
+            out.push_str("&lt;");
+            last = i + 1;
+            i += 4;
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 fn parse_finding(category: &'static str, stored: &str) -> ReviewFinding {
@@ -397,5 +417,13 @@ pub(crate) mod tests {
         assert!(!summary.contains("<!--"), "{summary}");
         assert!(summary.contains("**src/a.rs:2**"), "{summary}");
         assert!(summary.ends_with("for 0123456789"), "{summary}");
+    }
+
+    #[test]
+    fn comment_text_escapes_img_tags_case_insensitively() {
+        let rendered =
+            comment_text("see <IMG src=\"https://example.com/a.png\"> and `Vec<String>`");
+        assert!(rendered.contains("&lt;IMG src="), "{rendered}");
+        assert!(rendered.contains("`Vec<String>`"), "{rendered}");
     }
 }
