@@ -1022,6 +1022,9 @@ fn invalid_static_arguments(command: &LocalCommand<'_>) -> bool {
             | LocalCommand::Shell(None)
             | LocalCommand::PendingDelete(None)
             | LocalCommand::Mcp(McpSubcommand::Usage)
+    ) || matches!(
+        command,
+        LocalCommand::AutoReview(_, _, _, options) if options.error.is_some()
     )
 }
 
@@ -1318,6 +1321,18 @@ mod tests {
         .expect_err("a failed command exits non-zero");
 
         assert!(error.to_string().contains("/bogus"), "{error}");
+    }
+
+    #[test]
+    fn workflow_validation_rejects_bad_auto_review_options() {
+        let skills = SkillRegistry::default();
+        for input in [
+            "/auto_review --comment 0",
+            "/auto_review --nope 1",
+            "/auto_review --base --json out.json",
+        ] {
+            assert!(validate_workflow_input(input, &skills).is_err(), "{input}");
+        }
     }
 
     #[test]

@@ -36,12 +36,12 @@ pub(crate) fn parse_auto_review_args(
     let mut immediate = false;
     let mut all = false;
     let mut deep = false;
-    let mut tokens = args.split_whitespace();
+    let mut tokens = args.split_whitespace().peekable();
     while let Some(token) = tokens.next() {
         if token.starts_with("--") {
             let (name, value) = match token.split_once('=') {
                 Some((name, value)) => (name, Some(value)),
-                None => (token, tokens.next()),
+                None => (token, tokens.next_if(|next| !next.starts_with("--"))),
             };
             if let Err(error) = options.set(name, value) {
                 options.error.get_or_insert(error);
